@@ -10,7 +10,7 @@ from langchain_community.vectorstores import InMemoryVectorStore
 load_dotenv()
 
 # 2. Initialize LLM
-llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash")
+llm = ChatGoogleGenerativeAI(model="gemini-flash-latest")
 
 # 3. Session State Setup
 if "document_uploaded" not in st.session_state:
