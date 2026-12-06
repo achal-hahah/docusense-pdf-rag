@@ -12,7 +12,7 @@ load_dotenv()
 @st.cache_resource
 def get_models():
     llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         timeout=30,
         max_retries=1,
     )
