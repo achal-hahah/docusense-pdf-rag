@@ -1,5 +1,4 @@
 import streamlit as st
-from time import sleep
 from dotenv import load_dotenv
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -9,8 +8,22 @@ from langchain_community.vectorstores import InMemoryVectorStore
 # 1. Load environment variables (.env)
 load_dotenv()
 
-# 2. Initialize LLM
-llm = ChatGoogleGenerativeAI(model="gemini-flash-latest")
+# 2. Cache LLM & Embeddings so they aren't recreated on every rerun
+@st.cache_resource
+def get_models():
+    llm = ChatGoogleGenerativeAI(
+        model="gemini-2.5-flash",
+        timeout=30,
+        max_retries=1,
+    )
+    embeddings = GoogleGenerativeAIEmbeddings(
+        model="gemini-embedding-2-preview",
+        timeout=30,
+        max_retries=1,
+    )
+    return llm, embeddings
+
+llm, embeddings = get_models()
 
 # 3. Session State Setup
 if "document_uploaded" not in st.session_state:
@@ -28,7 +41,9 @@ def document_process(file_path):
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     chunks = splitter.split_documents(docs)
 
-    embeddings = GoogleGenerativeAIEmbeddings(model="gemini-embedding-2-preview")
+    if not chunks:
+        raise ValueError("No readable text found in the uploaded PDF.")
+
     st.session_state.vector_db = InMemoryVectorStore.from_documents(
         documents=chunks, embedding=embeddings
     )
@@ -44,13 +59,13 @@ if not st.session_state.document_uploaded:
         with open(temp_path, "wb") as f:
             f.write(file.getbuffer())
 
-        with st.spinner("Processing document..."):
-            document_process(temp_path)
-
-        st.markdown("Document processed successfully!")
-        st.session_state.document_uploaded = True
-        sleep(2)
-        st.rerun()
+        try:
+            with st.spinner("Processing document..."):
+                document_process(temp_path)
+            st.session_state.document_uploaded = True
+            st.rerun()
+        except Exception as e:
+            st.error(f"Failed to process PDF: {e}")
 
 # 7. Screen 2: Chat Window
 if st.session_state.document_uploaded and st.session_state.vector_db:
@@ -64,19 +79,25 @@ if st.session_state.document_uploaded and st.session_state.vector_db:
             st.markdown(query)
         st.session_state.messages.append({"role": "user", "content": query})
 
-        # Similarity Search (Top 2 matching chunks)
-        docs = st.session_state.vector_db.similarity_search(query, k=2)
-        context = "\n\n".join([doc.page_content for doc in docs])
+        with st.chat_message("assistant"):
+            try:
+                with st.spinner("Searching document..."):
+                    docs = st.session_state.vector_db.similarity_search(query, k=2)
+                    context = "\n\n".join([doc.page_content for doc in docs])
 
-        prompt = f"""You are a helpful assistant. Answer the user's question strictly based on the provided context. If the answer is not in the context, say you don't know.
+                prompt = f"""You are a helpful assistant. Answer the user's question strictly based on the provided context. If the answer is not in the context, say you don't know.
 
 Context:
 {context}
 
 Question: {query}"""
 
-        result = llm.invoke(prompt)
-
-        with st.chat_message("assistant"):
-            st.markdown(result.content)
-        st.session_state.messages.append({"role": "assistant", "content": result.content})
+                # Stream tokens live instead of waiting for the full response
+                response_text = st.write_stream(
+                    chunk.content for chunk in llm.stream(prompt) if chunk.content
+                )
+                st.session_state.messages.append(
+                    {"role": "assistant", "content": response_text}
+                )
+            except Exception as e:
+                st.error(f"Error generating response: {e}")
