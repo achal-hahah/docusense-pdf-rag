@@ -5,27 +5,22 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
 from langchain_community.vectorstores import InMemoryVectorStore
 
-# 1. Load environment variables (.env)
 load_dotenv()
 
-# 2. Cache LLM & Embeddings so they aren't recreated on every rerun
 @st.cache_resource
 def get_models():
     llm = ChatGoogleGenerativeAI(
         model="gemini-3.5-flash-lite",
-        timeout=30,
         max_retries=1,
     )
     embeddings = GoogleGenerativeAIEmbeddings(
         model="gemini-embedding-2-preview",
-        timeout=30,
-        max_retries=1,
+        output_dimensionality=768,
     )
     return llm, embeddings
 
 llm, embeddings = get_models()
 
-# 3. Session State Setup
 if "document_uploaded" not in st.session_state:
     st.session_state.document_uploaded = False
 if "vector_db" not in st.session_state:
@@ -33,7 +28,6 @@ if "vector_db" not in st.session_state:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# 4. RAG Indexing Function
 def document_process(file_path):
     loader = PyPDFLoader(file_path)
     docs = loader.load()
@@ -48,10 +42,8 @@ def document_process(file_path):
         documents=chunks, embedding=embeddings
     )
 
-# 5. UI Header
 st.subheader("Document QnA Chatbot - Ask Anything")
 
-# 6. Screen 1: PDF Upload Screen
 if not st.session_state.document_uploaded:
     file = st.file_uploader("Select your PDF file", type=["pdf"])
     if file:
@@ -67,7 +59,6 @@ if not st.session_state.document_uploaded:
         except Exception as e:
             st.error(f"Failed to process PDF: {e}")
 
-# 7. Screen 2: Chat Window
 if st.session_state.document_uploaded and st.session_state.vector_db:
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
@@ -92,7 +83,6 @@ Context:
 
 Question: {query}"""
 
-                # Stream tokens live instead of waiting for the full response
                 response_text = st.write_stream(
                     chunk.content for chunk in llm.stream(prompt) if chunk.content
                 )
