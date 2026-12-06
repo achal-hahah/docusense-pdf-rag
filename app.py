@@ -25,6 +25,8 @@ if "document_uploaded" not in st.session_state:
     st.session_state.document_uploaded = False
 if "vector_db" not in st.session_state:
     st.session_state.vector_db = None
+if "first_chunk" not in st.session_state:
+    st.session_state.first_chunk = ""
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
@@ -38,6 +40,8 @@ def document_process(file_path):
     if not chunks:
         raise ValueError("No readable text found in the uploaded PDF.")
 
+    # Save the first chunk (document header/title/name) so it's always available
+    st.session_state.first_chunk = chunks[0].page_content
     st.session_state.vector_db = InMemoryVectorStore.from_documents(
         documents=chunks, embedding=embeddings
     )
@@ -73,8 +77,12 @@ if st.session_state.document_uploaded and st.session_state.vector_db:
         with st.chat_message("assistant"):
             try:
                 with st.spinner("Searching document..."):
-                    docs = st.session_state.vector_db.similarity_search(query, k=2)
-                    context = "\n\n".join([doc.page_content for doc in docs])
+                    docs = st.session_state.vector_db.similarity_search(query, k=4)
+                    retrieved_texts = [st.session_state.first_chunk] + [
+                        doc.page_content for doc in docs
+                        if doc.page_content != st.session_state.first_chunk
+                    ]
+                    context = "\n\n".join(retrieved_texts)
 
                 prompt = f"""You are a helpful assistant. Answer the user's question strictly based on the provided context. If the answer is not in the context, say you don't know.
 
@@ -83,9 +91,19 @@ Context:
 
 Question: {query}"""
 
-                response_text = st.write_stream(
-                    chunk.content for chunk in llm.stream(prompt) if chunk.content
-                )
+                def stream_text():
+                    for chunk in llm.stream(prompt):
+                        if isinstance(chunk.content, str):
+                            yield chunk.content
+                        elif isinstance(chunk.content, list):
+                            for block in chunk.content:
+                                if isinstance(block, dict) and block.get("type") == "text":
+                                    yield block.get("text", "")
+
+                response_text = st.write_stream(stream_text())
+                with st.expander("View Retrieved Context"):
+                    st.text(context)
+
                 st.session_state.messages.append(
                     {"role": "assistant", "content": response_text}
                 )
